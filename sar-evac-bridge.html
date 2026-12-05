@@ -1172,18 +1172,19 @@
             <table id="triageTable">
               <thead>
                 <tr>
-                  <th style="width: 23%;">Status</th>
-                  <th style="width: 35%;">Address / Structure Title</th>
-                  <th style="width: 18%;">Coordinates</th>
-                  <th style="width: 12%;">Symbol</th>
-                  <th style="width: 12%;">Reconciliation <button type="button" class="info-icon-btn"
+                  <th style="width: 20%;">Status</th>
+                  <th style="width: 26%;">Address / Structure Title</th>
+                  <th style="width: 20%;">Field Notes</th>
+                  <th style="width: 14%;">Coordinates</th>
+                  <th style="width: 9%;">Symbol</th>
+                  <th style="width: 11%;">Reconciliation <button type="button" class="info-icon-btn"
                       data-info="RECONCILIATION" title="What is Two-Way Reconciliation?"
                       aria-label="What is Two-Way Reconciliation?">i</button></th>
                 </tr>
               </thead>
               <tbody id="triageTableBody">
                 <tr>
-                  <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+                  <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2rem;">
                     Load CalTopo GeoJSON to populate triage table.
                   </td>
                 </tr>
@@ -1337,7 +1338,9 @@
               <em>Refused</em>).
             </li>
             <li>Add any critical notes (e.g., <em>"2 elderly occupants, 1 dog evacuated"</em>) into the waypoint
-              comment/description field and tap <strong>Save</strong>.</li>
+              <strong>Comment / Description</strong> field (keep the address title intact if moving the pin onto a
+              dwelling) and tap <strong>Save</strong>. Field descriptions are preserved in the Triage Table and CSV
+              exports.</li>
           </ol>
 
           <h4 style="margin: 1rem 0 0.35rem; font-size: 0.95rem; color: var(--accent);">How to Export Field Updates for
@@ -1372,12 +1375,26 @@
                     ⚠️ UNVISITED (Master Only) / Missing / Diff
                   </td>
                   <td style="padding: 0.6rem 0.75rem;">
-                    This address exists in your initial Master CSV roster, but was <strong>completely missing</strong>
-                    from the CalTopo export. (Not plotted, deleted, or coordinates drastically changed).
+                    This address exists in your initial Master CSV roster, but could not be strictly matched in the
+                    CalTopo export (not plotted, deleted, moved &gt; 500m, or both moved and renamed). Fails closed so
+                    nothing is missed.
                   </td>
                   <td style="padding: 0.6rem 0.75rem;">
-                    <strong>High Priority:</strong> Verify why this house is missing. Dispatch field teams to check if
-                    the residence was bypassed or accidentally left off the field map.
+                    <strong>High Priority:</strong> Verify why this house is missing or ambiguous. Dispatch field teams
+                    or cross-check against any <em>Added in Field</em> markers.
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding: 0.6rem 0.75rem; font-weight: 700; color: #1b5e20;">
+                    ✅ Reconciled (Matched / Pin Moved / Title Updated)
+                  </td>
+                  <td style="padding: 0.6rem 0.75rem;">
+                    Matched strictly via (1) Exact Title + &le;1m, (2) Exact Title relocated &le;500m onto a dwelling on
+                    a large parcel (unambiguous), or (3) &le;1m + appended title comment.
+                  </td>
+                  <td style="padding: 0.6rem 0.75rem;">
+                    Review status icon and <em>Field Notes</em>; audit any moved-pin or updated-title annotations as
+                    needed.
                   </td>
                 </tr>
                 <tr>
@@ -1582,6 +1599,8 @@
        ========================================================================== */
     const SESSION_STORAGE_KEY = "sar_evac_session_v1";
     const SESSION_TTL_MS = 48 * 60 * 60 * 1000; // 48 Hours
+    const TIGHT_COORD_TOLERANCE_M = 1.0;    // 1m tolerance for unmoved points (handles float serialization)
+    const MOVED_PIN_MAX_DISTANCE_M = 500.0; // 500m max parcel/driveway pin relocation distance
 
     // Scheme 1: CalTopo Official Evacuation Icons
     const SCHEME_CALTOPO_DEFAULT = [
@@ -1620,9 +1639,9 @@
       MISSING: {
         title: "Missing / Diff (Master Roster Only)",
         badgeColor: "#8e24aa",
-        definition: "This structure was listed in your Master CSV dispatch roster, but was NOT found in the CalTopo map export.",
-        whyItHappens: "The structure was either omitted during the initial CalTopo import, deleted by an operator in CalTopo, or its coordinates/address were significantly edited in the field.",
-        action: "Urgent Life-Safety Audit: Verify why this address is absent from CalTopo. Dispatch field teams to check if the residence was bypassed or if it requires manual mapping."
+        definition: "This structure was listed in your Master CSV dispatch roster, but could NOT be strictly matched to any marker in the CalTopo map export.",
+        whyItHappens: "The structure was omitted during import, deleted in CalTopo, dragged over 500m from its parcel point, or had BOTH its pin moved (>1m) and its title altered (ambiguous changes fail closed for safety).",
+        action: "Urgent Life-Safety Audit: Verify why this address is unmatched. Cross-check 'Added in Field' rows or dispatch field teams to confirm the residence was not bypassed."
       },
       UNCHECKED: {
         title: "Unchecked / Not Visited",
@@ -1634,9 +1653,9 @@
       FIELD_ADDED: {
         title: "Added in Field (New Structure)",
         badgeColor: "#00a651",
-        definition: "A structure marker plotted directly in CalTopo by field teams that does not match any address on the Master CSV.",
-        whyItHappens: "Field teams encountered an unmapped residence, secondary ADU, RV/trailer, or hunting cabin during street sweeps.",
-        action: "Verify the structure with searchers, record resident notes, and notify GIS / Planning."
+        definition: "A structure marker plotted in CalTopo that did not strictly match any address on the Master CSV.",
+        whyItHappens: "Field teams encountered an unmapped residence, ADU, RV/trailer, or cabin—or both moved (>1m) and renamed an existing marker so it failed closed for manual verification.",
+        action: "Verify the structure with searchers, review Field Notes, and reconcile with GIS / Planning."
       },
       ICS_POINT: {
         title: "ICS / Incident Point (Non-Residence)",
@@ -1648,9 +1667,23 @@
       RECONCILIATION: {
         title: "Two-Way Operational Reconciliation",
         badgeColor: "#1b5e20",
-        definition: "Automated cross-check comparing the official Master CSV address list against real-time CalTopo field map markers.",
-        whyItHappens: "Ensures 100% accountability so no home is overlooked and newly discovered structures in the field are accounted for.",
-        action: "Examine status counters and audit any purple 'Missing / Diff' structures before concluding evacuation operations."
+        definition: "Fail-safe 3-pass cross-check comparing the Master CSV address list against CalTopo field markers: (1) Exact Title + ≤1m, (2) Exact Title relocated ≤500m (unambiguous), or (3) ≤1m + appended title comment.",
+        whyItHappens: "Ensures 100% accountability without falsely pairing adjacent streets (e.g. Oak Ave vs Oak Ln) or neighboring dwellings. Ambiguous changes fail closed into 'Missing / Diff' for human review.",
+        action: "Examine status counters, review Field Notes, and audit any purple 'Missing / Diff' structures before concluding evacuation operations."
+      },
+      RECONCILED_MOVED: {
+        title: "Reconciled (Pin Moved on Parcel)",
+        badgeColor: "#1b5e20",
+        definition: "This marker matched an exact, unambiguous Master CSV address title, and its coordinates were moved between 1m and 500m in CalTopo.",
+        whyItHappens: "Parcel or 911 GIS often places initial points at a driveway gate or parcel centroid; field responders relocated the pin onto the actual dwelling while keeping the exact address title.",
+        action: "Exported coordinates now reflect the updated field pin location. Verify if distance looks unexpected."
+      },
+      RECONCILED_TITLE: {
+        title: "Reconciled (Title Updated at Pin)",
+        badgeColor: "#1b5e20",
+        definition: "This marker remained at its exact imported coordinates (≤1m) and retained the full Master CSV address at the start of its title with an appended field note.",
+        whyItHappens: "A field responder appended a note directly to the marker title (e.g. '100 Oak Ave - 2 dogs') instead of using only the Description field.",
+        action: "Both the Master CSV address and the updated Map Title are preserved in the table and CSV exports. Remind teams to prefer the Description field for notes."
       },
       EVACUATING: {
         title: "Cleared / Evacuating",
@@ -2012,13 +2045,22 @@
         if (val && val !== state.csvRawText) loadCsvText(val, true);
       });
 
-      document.getElementById("colLat").addEventListener("change", (e) => { state.colLat = e.target.value; saveSession(); });
-      document.getElementById("colLon").addEventListener("change", (e) => { state.colLon = e.target.value; saveSession(); });
-      document.getElementById("colAddress").addEventListener("change", (e) => { state.colAddress = e.target.value; saveSession(); });
+      function onColumnMappingChange() {
+        if (state.csvRawText && state.csvRawText.trim()) {
+          const parsed = parseCsv(state.csvRawText);
+          buildMasterRosterFromParsed(parsed);
+          updateRosterStatusNotice();
+        }
+        saveSession();
+      }
+
+      document.getElementById("colLat").addEventListener("change", (e) => { state.colLat = e.target.value; onColumnMappingChange(); });
+      document.getElementById("colLon").addEventListener("change", (e) => { state.colLon = e.target.value; onColumnMappingChange(); });
+      document.getElementById("colAddress").addEventListener("change", (e) => { state.colAddress = e.target.value; onColumnMappingChange(); });
       document.getElementById("colStreet").addEventListener("change", (e) => {
         state.colStreet = e.target.value;
         updateStreetGroupingHint();
-        saveSession();
+        onColumnMappingChange();
       });
       document.getElementById("caltopoFolder").addEventListener("input", (e) => {
         state.caltopoFolder = e.target.value.trim() || "Evacuation Roster";
@@ -2371,14 +2413,51 @@
       if (persist) saveSession();
     }
 
-    function normalizeAddress(str) {
+    function normalizeExactTitle(str) {
       if (!str) return "";
       return String(str)
-        .toLowerCase()
-        .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()]/g, "")
-        .replace(/\b(street|st|road|rd|drive|dr|avenue|ave|lane|ln|court|ct|boulevard|blvd|way|circle|cir)\b/g, "")
+        .trim()
         .replace(/\s+/g, " ")
-        .trim();
+        .toLowerCase();
+    }
+
+    function hasAppendedTitleComment(caltopoTitle, masterAddress) {
+      const normCal = normalizeExactTitle(caltopoTitle);
+      const normMaster = normalizeExactTitle(masterAddress);
+      if (!normCal || !normMaster) return false;
+      if (normCal.length <= normMaster.length) return false;
+      if (!normCal.startsWith(normMaster)) return false;
+
+      const remainder = normCal.slice(normMaster.length);
+      // 1. Require non-alphanumeric boundary ("100 Oak" != "100 Oakwood", "100 Oak #1" != "100 Oak #10")
+      if (/[a-z0-9]/i.test(remainder.charAt(0))) return false;
+
+      const trimmedRem = remainder.trim();
+      // 2. Reject "#" unit numbers (e.g., "500 Elm St" must never steal "500 Elm St #10")
+      if (/^(?:[-,:]\s*)?#\s*[a-z0-9]/i.test(trimmedRem)) return false;
+
+      // 3. Reject compact unit/fractional suffixes like "500 Elm St-B" or "500 Elm St 1/2"
+      if (/^[-/][a-z0-9]{1,4}$/i.test(trimmedRem) || /^\d+\/\d+\b/.test(trimmedRem)) return false;
+
+      // 4. Reject sub-address or secondary dwelling keywords (Apt, Unit, Lot, Suite, Bldg, ADU, Rear, etc.)
+      const cleanedRem = trimmedRem.replace(/^[-,:;/|(\[\s]+/, "");
+      if (/^(?:apt|apartment|unit|ste|suite|lot|bldg|building|spc|space|trlr|trailer|rm|room|fl|floor|bsmt|basement|rear|adu)\b/i.test(cleanedRem)) {
+        return false;
+      }
+
+      return true;
+    }
+
+    function distanceMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = Math.PI / 180;
+      const dLat = (lat2 - lat1) * toRad;
+      const dLon = (lon2 - lon1) * toRad;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
     function reconcileMasterWithGeoJson(geoData) {
@@ -2403,12 +2482,14 @@
         const coords = feat.geometry.coordinates;
         if (!coords || coords.length < 2) continue;
 
-        const lon = coords[0];
-        const lat = coords[1];
+        const lon = Number(coords[0]);
+        const lat = Number(coords[1]);
+        if (isNaN(lon) || isNaN(lat)) continue;
+
         const props = feat.properties || {};
         const symbol = props["marker-symbol"] || "point";
-        const title = props.title || props.name || "";
-        const desc = props.description || "";
+        const title = String(props.title || props.name || "").trim();
+        const desc = String(props.description || props.comments || "").trim();
         const folderId = props.folderId || "";
         const folderName = folderTitles.get(folderId) || "";
 
@@ -2434,57 +2515,175 @@
       const otherSchemePresets = otherSchemeKey === "bcnb" ? SCHEME_BC_NB : SCHEME_CALTOPO_DEFAULT;
       const otherSchemeName = otherSchemeKey === "bcnb" ? "BC / NB Canada" : "CalTopo Default";
 
-      // Reconcile against master roster (if loaded)
+      // Reconcile against master roster (if loaded) using fail-closed global 3-pass waterfall (ADR-007)
       if (state.masterRoster.length > 0) {
-        for (const masterItem of state.masterRoster) {
-          const normMaster = normalizeAddress(masterItem.address);
-          let matchedPoint = null;
-          let matchedIdx = -1;
+        const masterMatches = new Map(); // mIdx -> { point, cIdx, matchType, distM }
+        const normMasterTitles = state.masterRoster.map(m => normalizeExactTitle(m.address));
+        const normCalTitles = caltopoPoints.map(p => normalizeExactTitle(p.title));
 
-          // Match by normalized address
-          for (let i = 0; i < caltopoPoints.length; i++) {
-            if (matchedGeoIndexes.has(i)) continue;
-            const normCal = normalizeAddress(caltopoPoints[i].title);
-            if (normMaster && normCal && normMaster === normCal) {
-              matchedPoint = caltopoPoints[i];
-              matchedIdx = i;
-              break;
+        // PASS 1: Exact Title + Tight Coordinate (<= 1.0m) across ALL rows (closest pair first)
+        const pass1Candidates = [];
+        for (let mIdx = 0; mIdx < state.masterRoster.length; mIdx++) {
+          const normM = normMasterTitles[mIdx];
+          if (!normM) continue;
+          const m = state.masterRoster[mIdx];
+          for (let cIdx = 0; cIdx < caltopoPoints.length; cIdx++) {
+            if (normCalTitles[cIdx] !== normM) continue;
+            const pt = caltopoPoints[cIdx];
+            const dist = distanceMeters(m.lat, m.lon, pt.lat, pt.lon);
+            if (dist <= TIGHT_COORD_TOLERANCE_M) {
+              pass1Candidates.push({ mIdx, cIdx, dist });
             }
           }
+        }
+        pass1Candidates.sort((a, b) => a.dist - b.dist || a.mIdx - b.mIdx || a.cIdx - b.cIdx);
+        for (const cand of pass1Candidates) {
+          if (masterMatches.has(cand.mIdx) || matchedGeoIndexes.has(cand.cIdx)) continue;
+          masterMatches.set(cand.mIdx, {
+            point: caltopoPoints[cand.cIdx],
+            cIdx: cand.cIdx,
+            matchType: "EXACT",
+            distM: cand.dist
+          });
+          matchedGeoIndexes.add(cand.cIdx);
+        }
 
-          // Fallback: match by ~35m coordinate proximity
-          if (!matchedPoint) {
-            for (let i = 0; i < caltopoPoints.length; i++) {
-              if (matchedGeoIndexes.has(i)) continue;
-              const dLat = Math.abs(caltopoPoints[i].lat - masterItem.lat);
-              const dLon = Math.abs(caltopoPoints[i].lon - masterItem.lon);
-              if (dLat < 0.00035 && dLon < 0.00035) {
-                matchedPoint = caltopoPoints[i];
-                matchedIdx = i;
+        // PASS 2: Exact Title Only for Moved Pins on Parcel (> 1.0m and <= 500.0m, Unambiguous 1-to-1 Only)
+        const unmatchedMastersP2 = [];
+        for (let mIdx = 0; mIdx < state.masterRoster.length; mIdx++) {
+          if (!masterMatches.has(mIdx) && normMasterTitles[mIdx]) unmatchedMastersP2.push(mIdx);
+        }
+        const unmatchedCalP2 = [];
+        for (let cIdx = 0; cIdx < caltopoPoints.length; cIdx++) {
+          if (!matchedGeoIndexes.has(cIdx) && normCalTitles[cIdx]) unmatchedCalP2.push(cIdx);
+        }
+
+        for (const mIdx of unmatchedMastersP2) {
+          const normM = normMasterTitles[mIdx];
+          const m = state.masterRoster[mIdx];
+
+          const matchingCalsNearM = [];
+          for (const cIdx of unmatchedCalP2) {
+            if (normCalTitles[cIdx] !== normM) continue;
+            const dist = distanceMeters(m.lat, m.lon, caltopoPoints[cIdx].lat, caltopoPoints[cIdx].lon);
+            if (dist <= MOVED_PIN_MAX_DISTANCE_M) {
+              matchingCalsNearM.push({ cIdx, dist });
+            }
+          }
+          // Fail closed if 0 or >1 candidate CalTopo pins share that title within 500m
+          if (matchingCalsNearM.length !== 1) continue;
+
+          const { cIdx, dist } = matchingCalsNearM[0];
+          const pt = caltopoPoints[cIdx];
+
+          // Reverse ambiguity check: ensure no other unmatched master row with the same title is within 500m of this pin
+          let competingMasters = 0;
+          for (const otherMIdx of unmatchedMastersP2) {
+            if (normMasterTitles[otherMIdx] !== normM) continue;
+            const otherM = state.masterRoster[otherMIdx];
+            if (distanceMeters(otherM.lat, otherM.lon, pt.lat, pt.lon) <= MOVED_PIN_MAX_DISTANCE_M) {
+              competingMasters++;
+              if (competingMasters > 1) break;
+            }
+          }
+          if (competingMasters !== 1) continue;
+
+          masterMatches.set(mIdx, {
+            point: pt,
+            cIdx: cIdx,
+            matchType: "PIN_MOVED",
+            distM: dist
+          });
+          matchedGeoIndexes.add(cIdx);
+        }
+
+        // PASS 3: Tight Coordinate (<= 1.0m) + Boundary-Safe Appended Title (startsWith), Longest Prefix First, Unambiguous
+        const unmatchedMastersP3 = [];
+        for (let mIdx = 0; mIdx < state.masterRoster.length; mIdx++) {
+          if (!masterMatches.has(mIdx) && normMasterTitles[mIdx]) unmatchedMastersP3.push(mIdx);
+        }
+        unmatchedMastersP3.sort((a, b) => normMasterTitles[b].length - normMasterTitles[a].length || a - b);
+
+        for (const mIdx of unmatchedMastersP3) {
+          if (masterMatches.has(mIdx)) continue;
+          const normM = normMasterTitles[mIdx];
+          const m = state.masterRoster[mIdx];
+
+          // Fail closed if another remaining unmatched master row at <= 1.0m has the identical normalized address
+          let duplicateMasterAtSpot = false;
+          for (const otherMIdx of unmatchedMastersP3) {
+            if (otherMIdx === mIdx || masterMatches.has(otherMIdx)) continue;
+            if (normMasterTitles[otherMIdx] === normM) {
+              const otherM = state.masterRoster[otherMIdx];
+              if (distanceMeters(m.lat, m.lon, otherM.lat, otherM.lon) <= TIGHT_COORD_TOLERANCE_M) {
+                duplicateMasterAtSpot = true;
                 break;
               }
             }
           }
+          if (duplicateMasterAtSpot) continue;
 
-          if (matchedPoint) {
-            matchedGeoIndexes.add(matchedIdx);
+          const matchingCalsAtSpot = [];
+          for (let cIdx = 0; cIdx < caltopoPoints.length; cIdx++) {
+            if (matchedGeoIndexes.has(cIdx)) continue;
+            const pt = caltopoPoints[cIdx];
+            const dist = distanceMeters(m.lat, m.lon, pt.lat, pt.lon);
+            if (dist <= TIGHT_COORD_TOLERANCE_M && hasAppendedTitleComment(pt.title, m.address)) {
+              matchingCalsAtSpot.push({ cIdx, dist });
+            }
+          }
+          // Fail closed if 0 or >1 candidate CalTopo pins at <= 1.0m match startsWith
+          if (matchingCalsAtSpot.length !== 1) continue;
+
+          const { cIdx, dist } = matchingCalsAtSpot[0];
+          masterMatches.set(mIdx, {
+            point: caltopoPoints[cIdx],
+            cIdx: cIdx,
+            matchType: "TITLE_UPDATED",
+            distM: dist
+          });
+          matchedGeoIndexes.add(cIdx);
+        }
+
+        // Emit reconciled rows in Master Roster CSV order
+        for (let mIdx = 0; mIdx < state.masterRoster.length; mIdx++) {
+          const masterItem = state.masterRoster[mIdx];
+          const matchInfo = masterMatches.get(mIdx);
+
+          if (matchInfo) {
+            const matchedPoint = matchInfo.point;
             const statusInfo = resolveSymbolStatus(matchedPoint.symbol, otherSchemePresets);
             if (statusInfo.isOtherScheme) {
               crossSchemeCount++;
               detectedOtherSchemePresets.set(statusInfo.symbol, statusInfo);
             }
 
+            let reconLabel = "Reconciled (Matched)";
+            if (matchInfo.matchType === "PIN_MOVED") {
+              const distRounded = matchInfo.distM < 10 ? matchInfo.distM.toFixed(1) : Math.round(matchInfo.distM);
+              reconLabel = `Reconciled (Pin Moved ${distRounded}m)`;
+            } else if (matchInfo.matchType === "TITLE_UPDATED") {
+              reconLabel = "Reconciled (Title Updated)";
+            }
+
+            const titleChanged = normalizeExactTitle(matchedPoint.title) !== normalizeExactTitle(masterItem.address);
+
             reconciled.push({
               isStructure: true,
               address: masterItem.address || matchedPoint.title,
+              caltopoTitle: matchedPoint.title || "",
+              titleChanged: titleChanged,
+              notes: matchedPoint.description || "",
               street: masterItem.street || matchedPoint.folderName,
               lat: matchedPoint.lat,
               lon: matchedPoint.lon,
+              movedDistanceM: matchInfo.matchType === "PIN_MOVED" ? matchInfo.distM : 0,
+              matchType: matchInfo.matchType,
               statusLabel: statusInfo.label,
               statusCode: statusInfo.code,
               color: statusInfo.color,
               symbol: matchedPoint.symbol,
-              reconciliation: "Reconciled (Matched)",
+              reconciliation: reconLabel,
               source: "caltopo_and_master",
               featureId: matchedPoint.id
             });
@@ -2493,9 +2692,14 @@
             reconciled.push({
               isStructure: true,
               address: masterItem.address,
+              caltopoTitle: "",
+              titleChanged: false,
+              notes: "",
               street: masterItem.street,
               lat: masterItem.lat,
               lon: masterItem.lon,
+              movedDistanceM: 0,
+              matchType: "NONE",
               statusLabel: "Unvisited (Missing from Map)",
               statusCode: "MISSING",
               color: "#8e24aa",
@@ -2521,9 +2725,14 @@
               reconciled.push({
                 isStructure: true,
                 address: pt.title || `Field Structure (${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)})`,
+                caltopoTitle: pt.title || "",
+                titleChanged: false,
+                notes: pt.description || "",
                 street: pt.folderName,
                 lat: pt.lat,
                 lon: pt.lon,
+                movedDistanceM: 0,
+                matchType: "NONE",
                 statusLabel: statusInfo.label,
                 statusCode: statusInfo.code,
                 color: statusInfo.color,
@@ -2537,9 +2746,14 @@
               reconciled.push({
                 isStructure: false,
                 address: pt.title || `Incident Marker (${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)})`,
+                caltopoTitle: pt.title || "",
+                titleChanged: false,
+                notes: pt.description || "",
                 street: pt.folderName,
                 lat: pt.lat,
                 lon: pt.lon,
+                movedDistanceM: 0,
+                matchType: "NONE",
                 statusLabel: `ICS Point (${pt.symbol || 'Marker'})`,
                 statusCode: "ICS_POINT",
                 color: "#78909c",
@@ -2564,9 +2778,14 @@
             reconciled.push({
               isStructure: true,
               address: pt.title || `Structure (${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)})`,
+              caltopoTitle: pt.title || "",
+              titleChanged: false,
+              notes: pt.description || "",
               street: pt.folderName,
               lat: pt.lat,
               lon: pt.lon,
+              movedDistanceM: 0,
+              matchType: "NONE",
               statusLabel: statusInfo.label,
               statusCode: statusInfo.code,
               color: statusInfo.color,
@@ -2580,9 +2799,14 @@
             reconciled.push({
               isStructure: false,
               address: pt.title || `Incident Marker (${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)})`,
+              caltopoTitle: pt.title || "",
+              titleChanged: false,
+              notes: pt.description || "",
               street: pt.folderName,
               lat: pt.lat,
               lon: pt.lon,
+              movedDistanceM: 0,
+              matchType: "NONE",
               statusLabel: `ICS Point (${pt.symbol || 'Marker'})`,
               statusCode: "ICS_POINT",
               color: "#78909c",
@@ -2978,7 +3202,7 @@
         }
 
         if (state.searchQuery) {
-          const combined = `${row.address} ${row.street || ""} ${row.statusLabel} ${row.reconciliation} ${row.symbol}`.toLowerCase();
+          const combined = `${row.address} ${row.caltopoTitle || ""} ${row.notes || ""} ${row.street || ""} ${row.statusLabel} ${row.reconciliation} ${row.symbol}`.toLowerCase();
           if (combined.indexOf(state.searchQuery) === -1) return false;
         }
         return true;
@@ -2994,7 +3218,7 @@
       document.getElementById("allDownloadCount").textContent = state.reconciledRows.length;
 
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No structures match active filter or search.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No structures match active filter or search.</td></tr>`;
         return;
       }
 
@@ -3011,6 +3235,8 @@
         if (isMissing) reconKey = "MISSING";
         else if (isIcs) reconKey = "ICS_POINT";
         else if (row.source === "caltopo_field_structure") reconKey = "FIELD_ADDED";
+        else if (row.matchType === "PIN_MOVED") reconKey = "RECONCILED_MOVED";
+        else if (row.matchType === "TITLE_UPDATED") reconKey = "RECONCILED_TITLE";
 
         html += `
           <tr ${trStyle}>
@@ -3022,8 +3248,10 @@
             </td>
             <td>
               <strong>${escapeHtml(row.address)}</strong>
+              ${row.titleChanged && row.caltopoTitle ? `<div style="font-size: 0.78rem; color: var(--accent); font-weight: 600;">Map Title: ${escapeHtml(row.caltopoTitle)}</div>` : ""}
               ${row.street ? `<div style="font-size: 0.78rem; color: var(--text-muted);">Folder: ${escapeHtml(row.street)}</div>` : ""}
             </td>
+            <td style="font-size: 0.82rem; white-space: pre-wrap; word-break: break-word;">${row.notes ? escapeHtml(row.notes) : '<span style="color: var(--text-muted);">—</span>'}</td>
             <td><code>${row.lat.toFixed(5)}, ${row.lon.toFixed(5)}</code></td>
             <td><code>${escapeHtml(row.symbol)}</code></td>
             <td>
@@ -3056,17 +3284,19 @@
         return;
       }
 
-      const headers = ["address", "street_or_folder", "latitude", "longitude", "status", "status_code", "is_residence_structure", "marker_symbol", "reconciliation_status", "feature_id"];
+      const headers = ["address", "caltopo_title", "street_or_folder", "latitude", "longitude", "status", "status_code", "field_notes", "is_residence_structure", "marker_symbol", "reconciliation_status", "feature_id"];
       const lines = [headers.join(",")];
 
       for (const row of rowsToExport) {
         const cells = [
           row.address,
+          row.caltopoTitle || "",
           row.street || "",
           row.lat,
           row.lon,
           row.statusLabel,
           row.statusCode,
+          row.notes || "",
           row.isStructure ? "YES" : "NO",
           row.symbol,
           row.reconciliation,
