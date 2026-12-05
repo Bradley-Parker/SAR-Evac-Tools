@@ -62,6 +62,7 @@ Currently, it provides two sequential capabilities:
 | **PROP-09** | **Field Team Paper Log / Allocation Sheet**<br>Pre-formatted printable assignment log populated with assigned addresses, status checkboxes, and notes for teams operating without tablets. | Medium: Saves teams from manually handwriting dozens of addresses on paper. | Medium | **APPROVED** | **Phase 2** | Re-scoped strictly to field team paper log allocation sheets (not a generic ICS tool). |
 | **PROP-10** | **Command Post UI Ergonomics & Day/Night Mode**<br>Drag-and-drop file zones, clean tabbed workflow (Ingest, Triage/Reconcile, Field Logs), high-contrast night/red-tint mode, and plain-language guided design. | Medium: High usability in glare or dark command vehicles under high stress. | High | **COMPLETED** | **Phase 1** | Stepped tabs, drag-and-drop dropzones, recommended action highlights, and red-tint night mode implemented. |
 | **PROP-11** | **Integrated Operational Help & CalTopo Workflow Field Guide**<br>Comprehensive in-app help tab, step-by-step expandable CalTopo import/export walk-throughs near action buttons, clickable `ⓘ` term definitions (e.g. Missing/Diff, ICS Point), and key SAR/CalTopo reference links. | High: Eliminates guesswork for sleep-deprived incident managers and standardizes field team instructions. | High | **COMPLETED** | **Phase 1** | Approved by SAR Manager; includes contextual accordions, status glossary, and end-to-end SOP guide. |
+| **PROP-12** | **Strict Fail-Safe Property Reconciliation & Field Description Preservation**<br>Replace suffix-stripping fuzzy address matching and `±0.00035°` (~39m) proximity fallback with a strict global 3-pass waterfall (`Exact Title + ≤1m`, `Exact Title ≤500m unambiguous`, `≤1m + boundary-safe startsWith`). Preserve CalTopo `description` notes and updated titles across triage table, search, and CSV exports. | Critical: Prevents false cross-matching on adjacent streets (`100 Oak Ave` vs `100 Oak Ln`) or dense parcels; preserves responder field comments. | High | **COMPLETED** | **Phase 1.1** | Approved by SAR Manager (Issue #2); fail-closed accountability design implemented. |
 
 ---
 
@@ -149,6 +150,12 @@ PHASE 3: Coordinate Validation & Future Sync
 - **Decision:** Design the UI specifically for operators under high stress with varying levels of computer literacy. The recommended next action in every step must be visually prominent. Use plain, simple language rather than technical jargon. Provide visible hints, non-intrusive help callouts, and clean guided filters so non-Excel users can operate with zero training.
 - **Rationale:** In an active evacuation, cognitive overload leads to errors. A self-evident, guided interface directly improves responder efficiency and community safety.
 
+### ADR-007: Fail-Closed 3-Pass Reconciliation Matching & Field Note Preservation
+- **Status:** APPROVED
+- **Date:** 2026-12-05
+- **Decision:** Eliminate street-suffix/punctuation stripping (`normalizeAddress`) and the `±0.00035°` (~39m) bounding-box proximity fallback. Reconcile Master CSV structures against CalTopo GeoJSON points via three ordered global passes using true Haversine meter distances: (1) Exact Title + `≤ 1.0m`, (2) Exact Title + `≤ 500m` when bidirectionally unambiguous (supporting pin relocation onto dwellings on large parcels), and (3) `≤ 1.0m` + non-alphanumeric boundary-safe `startsWith` (tolerating appended notes in marker titles while guiding responders to use the `description` field). Carry `description` (Field Notes) and updated CalTopo titles through the triage table, live search, and CSV exports.
+- **Rationale:** In life-safety evacuation tracking, flagging an ambiguous structure for human verification (`Missing / Diff` + `Added in Field`) is always safer than silently pairing distinct homes (such as `100 Oak Ave` vs `100 Oak Ln` or neighboring townhomes/ADUs within 35m).
+
 ---
 
 ## 6. Review & Approval Sign-Off Log
@@ -166,10 +173,16 @@ PHASE 3: Coordinate Validation & Future Sync
 | **PROP-09** | Re-scoped (Paper Log) | Brad (SAR Manager) | 2026-11-01 | Phase 2 | Scheduled for Phase 2 |
 | **PROP-10** | Approved (Plain-Language Guided UX) | Brad (SAR Manager) | 2026-11-01 | Phase 1 | **Implemented & Verified** |
 | **PROP-11** | Approved (In-App Help & Walkthrough) | Brad (SAR Manager) | 2026-11-01 | Phase 1 | **Implemented & Verified** |
+| **PROP-12** | Approved (Strict 3-Pass Matching + Field Notes, Issue #2) | Brad (SAR Manager) | 2026-12-05 | Phase 1.1 | **Implemented & Verified** |
 
 ---
 
 ## 7. Implementation & Release Notes
+
+### Phase 1.1 Release (2026-12-05)
+- **Strict 3-Pass Fail-Safe Reconciliation (PROP-12 / ADR-007):** Removed street-suffix stripping and the `±0.00035°` proximity fallback. Implemented global 3-pass matching (`Exact Title + ≤1m`, unambiguous `Exact Title ≤500m` for moved parcel pins, and `≤1m + boundary-safe startsWith` for appended title comments) with explicit reconciliation status labels (`Reconciled (Pin Moved Xm)`, `Reconciled (Title Updated)`).
+- **Field Notes & Updated Title Preservation:** Preserved CalTopo `description` comments and updated marker titles in `state.reconciledRows`, Step 2 Triage Table (`Field Notes` column + `Map Title` subtitle), live search filter, and CSV exports (`caltopo_title`, `field_notes`).
+- **Step 1 Column Mapping Sync:** Updating Latitude, Longitude, Address, or Street dropdowns now immediately refreshes `state.masterRoster` and re-runs reconciliation when GeoJSON is loaded.
 
 ### Phase 1 Release (2026-11-01)
 - **Zero External Dependencies Maintained:** Retained 100% client-side operation with zero external CDN, font, or script calls.
